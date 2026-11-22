@@ -80,6 +80,17 @@ def clamp(value: int, lo: int, hi: int) -> int:
     return max(lo, min(hi, value))
 
 
+def has_capability(device, name: str) -> bool:
+    """True if the device's type metadata declares capability `name`.
+
+    Some deviceTypes in model_info have metadata but no `capabilities` (e.g. 148,
+    151, 152), so `device.metadata.capabilities.<name>` must never be read directly.
+    """
+    metadata = getattr(device, "metadata", None)
+    capabilities = getattr(metadata, "capabilities", None)
+    return bool(getattr(capabilities, name, False))
+
+
 def format_fw_version(version) -> str:
     """Firmware number -> display string: 5 digits 'a.b.cde', 2 digits 'a.b', anything else (or all zeros) 'Unknown'."""
     text = str(version)
@@ -1096,7 +1107,7 @@ class MQTTClient:
             mqtt_dev_state = json.dumps(mqtt_dev_state).encode()
 
         # metadata is None for a deviceType model_info does not know yet; the HA-birth re-announce stopped at the first one
-        if node.metadata is not None and getattr(node.metadata.capabilities, "motion", False):
+        if has_capability(node, "motion"):
             motion_payload = b"ON" if entity.motion else b"OFF"
             await self.pub_entity_state(
                 node,
@@ -1164,7 +1175,7 @@ class MQTTClient:
             pass
         elif device.is_switch:
             dev_type = "switch"
-            if device.metadata.capabilities.fan:
+            if has_capability(device, "fan"):
                 dev_type = "fan"
         registry_struct["default_entity_id"] = f"{dev_type}.{registry_struct['default_entity_id']}"
         if dev_type == "light":
@@ -1185,10 +1196,8 @@ class MQTTClient:
                     registry_struct["supported_color_modes"].append("rgb")
                     registry_struct["effect"] = True
                     registry_struct["effect_list"] = effect_names(
-                        dynamic=bool(device.metadata and device.metadata.capabilities.dynamic)
+                        dynamic=has_capability(device, "dynamic")
                     )
-                if device.metadata.capabilities.dynamic:
-                    pass
                 # add brightness : True only when supported_color_modes are present
                 registry_struct.update({"brightness": True})
             if not registry_struct["supported_color_modes"]:
@@ -1263,6 +1272,115 @@ class MQTTClient:
 
         return device_registry_struct
 
+    def _discovery_tasks(self, node_repr, lp: str) -> List[Coroutine]:
+        """Build the HASS discovery publish coroutines for one device (not yet awaited)."""
+        tasks: List[Coroutine] = []
+        try:
+            return self._build_discovery_tasks(node_repr, lp, tasks)
+        except BaseException:
+            for t in tasks:  # never awaited; close so they don't warn or leak
+                t.close()
+            raise
+
+    def _build_discovery_tasks(self, node_repr, lp: str, tasks: List[Coroutine]) -> List[Coroutine]:
+        device_uuid = node_repr.hass_id
+        if node_repr.metadata is None:
+            logger.warning(
+                f"{lp} Device '{node_repr.name}' (ID: {node_repr.id} / Type: {node_repr.type}) has no metadata,"
+                f" meaning this type hasn't been seen before and can not be controlled, please "
+                f"see: https://github.com/baudneo/cync-lan/issues/12 to have this device added"
+            )
+            return []
+        if not node_repr.metadata.supported:
+            logger.warning(
+                f"{lp} Device '{node_repr.name}' (ID: {node_repr.id} / Type: {node_repr.type}) is not supported, skipping HASS discovery..."
+            )
+            return []
+
+        unique_id = f"{node_repr.home_id}_{node_repr.id}"
+        obj_id = f"cync_lan_{unique_id}"
+        device_registry_struct = self._get_device_registry(node_repr)
+        entity_registry_struct = {
+            # retain for older HASS versions
+            "object_id": obj_id,
+            "default_entity_id": obj_id,
+            # set to None if only device name is relevant, this sets entity name
+            "name": None,
+            "command_topic": "{0}/set/{1}".format(self.topic, device_uuid),
+            "state_topic": "{0}/status/{1}".format(self.topic, device_uuid),
+            "avty": self._availability(device_uuid),
+            "avty_mode": "all",
+            "state_on": "ON",
+            "state_off": "OFF",
+            "unique_id": unique_id,
+            "schema": "json",
+            "origin": ORIGIN_STRUCT,
+            "device": device_registry_struct,
+            "optimistic": False,
+        }
+
+        if node_repr.has_multi_entities:
+            logger.debug(
+                f"{lp} Device '{node_repr.name}' (ID: {node_repr.id}) has {len(node_repr.entities)} entities, creating "
+                f"separate HASS entities for each entity..."
+            )
+            for ep_id, ep_state in node_repr.entities.items():
+                cers = dict(entity_registry_struct)
+                cobj_id = f"cync_lan_{unique_id}_{ep_id}"
+                cdevice_uuid = (
+                    f"{node_repr.hass_id}-{ep_id}"  # home_id-device_id-ep_id
+                )
+                cers["command_topic"] = (
+                    "{0}/set/{1}".format(self.topic, cdevice_uuid)
+                )
+                cers["state_topic"] = (
+                    "{0}/status/{1}".format(self.topic, cdevice_uuid)
+                )
+                cers["avty"] = self._availability(cdevice_uuid)
+                cers["object_id"] = cobj_id
+                cers["default_entity_id"] = cobj_id
+                cers["name"] = ep_state.name
+                cers["unique_id"] = (
+                    f"{node_repr.home_id}_{node_repr.id}_{ep_id}"
+                )
+                tasks.append(
+                    self._publish_entity(
+                        node_repr, cers, cdevice_uuid
+                    )
+                )
+                del cers
+        else:
+            # single entity for a single device with no children
+            tasks.append(
+                self._publish_entity(
+                    node_repr, entity_registry_struct, device_uuid
+                )
+            )
+        if node_repr.metadata and node_repr.metadata.type == DeviceClassification.LIGHT and has_capability(node_repr, "dynamic"):
+            # todo: segmented lights; can be controlled as a whole and/or per segment?
+            #  are segment lights only branded as 'dynamic', what about a music effects button?
+            logger.debug(f"{lp} This device has been identified as a 'dynamic' light...")
+            pass
+        # motion capable?
+        if has_capability(node_repr, "motion"):
+            motion_unique_id = f"{unique_id}_motion"
+            motion_registry_struct = {
+                "platform": "binary_sensor",
+                "device_class": "occupancy",
+                "name": f"{node_repr.name} Occupancy",
+                "state_topic": f"{self.topic}/status/{device_uuid}/motion",
+                "unique_id": motion_unique_id,
+                "device": device_registry_struct,
+            }
+            tasks.append(
+                self.publish_json_msg(
+                    f"{self.ha_topic}/binary_sensor/{motion_unique_id}/config",
+                    motion_registry_struct
+                )
+            )
+        return tasks
+
+
     async def homeassistant_discovery(self) -> bool:
         """Build each configured Cync device for HASS device registry"""
         lp = f"{self.lp}hass:"
@@ -1272,104 +1390,23 @@ class MQTTClient:
             await self.create_bridge_device()
             try:
                 pub_tasks = []
+                failed = False
                 for node_repr in g.ncync_server.node_devices.values():
-                    device_uuid = node_repr.hass_id
-                    if node_repr.metadata is None:
-                        logger.warning(
-                            f"{lp} Device '{node_repr.name}' (ID: {node_repr.id} / Type: {node_repr.type}) has no metadata,"
-                            f" meaning this type hasn't been seen before and can not be controlled, please "
-                            f"see: https://github.com/baudneo/cync-lan/issues/12 to have this device added"
-                        )
-                        continue
-                    if not node_repr.metadata.supported:
-                        logger.warning(
-                            f"{lp} Device '{node_repr.name}' (ID: {node_repr.id} / Type: {node_repr.type}) is not supported, skipping HASS discovery..."
-                        )
-                        continue
-
-                    unique_id = f"{node_repr.home_id}_{node_repr.id}"
-                    obj_id = f"cync_lan_{unique_id}"
-                    device_registry_struct = self._get_device_registry(node_repr)
-                    entity_registry_struct = {
-                        # retain for older HASS versions
-                        "object_id": obj_id,
-                        "default_entity_id": obj_id,
-                        # set to None if only device name is relevant, this sets entity name
-                        "name": None,
-                        "command_topic": "{0}/set/{1}".format(self.topic, device_uuid),
-                        "state_topic": "{0}/status/{1}".format(self.topic, device_uuid),
-                        "avty": self._availability(device_uuid),
-                        "avty_mode": "all",
-                        "state_on": "ON",
-                        "state_off": "OFF",
-                        "unique_id": unique_id,
-                        "schema": "json",
-                        "origin": ORIGIN_STRUCT,
-                        "device": device_registry_struct,
-                        "optimistic": False,
-                    }
-
-                    if node_repr.has_multi_entities:
-                        logger.debug(
-                            f"{lp} Device '{node_repr.name}' (ID: {node_repr.id}) has {len(node_repr.entities)} entities, creating "
-                            f"separate HASS entities for each entity..."
-                        )
-                        for ep_id, ep_state in node_repr.entities.items():
-                            cers = dict(entity_registry_struct)
-                            cobj_id = f"cync_lan_{unique_id}_{ep_id}"
-                            cdevice_uuid = (
-                                f"{node_repr.hass_id}-{ep_id}"  # home_id-device_id-ep_id
-                            )
-                            cers["command_topic"] = (
-                                "{0}/set/{1}".format(self.topic, cdevice_uuid)
-                            )
-                            cers["state_topic"] = (
-                                "{0}/status/{1}".format(self.topic, cdevice_uuid)
-                            )
-                            cers["avty"] = self._availability(cdevice_uuid)
-                            cers["object_id"] = cobj_id
-                            cers["default_entity_id"] = cobj_id
-                            cers["name"] = ep_state.name
-                            cers["unique_id"] = (
-                                f"{node_repr.home_id}_{node_repr.id}_{ep_id}"
-                            )
-                            pub_tasks.append(
-                                self._publish_entity(
-                                    node_repr, cers, cdevice_uuid
-                                )
-                            )
-                            del cers
-                    else:
-                        # single entity for a single device with no children
-                        pub_tasks.append(
-                            self._publish_entity(
-                                node_repr, entity_registry_struct, device_uuid
-                            )
-                        )
-                    if node_repr.metadata and node_repr.metadata.type == DeviceClassification.LIGHT and node_repr.metadata.capabilities.dynamic:
-                        # todo: segmented lights; can be controlled as a whole and/or per segment?
-                        #  are segment lights only branded as 'dynamic', what about a music effects button?
-                        logger.debug(f"{lp} This device has been identified as a 'dynamic' light...")
-                        pass
-                    # motion capable?
-                    if hasattr(node_repr.metadata.capabilities, "motion") and node_repr.metadata.capabilities.motion:
-                        motion_unique_id = f"{unique_id}_motion"
-                        motion_registry_struct = {
-                            "platform": "binary_sensor",
-                            "device_class": "occupancy",
-                            "name": f"{node_repr.name} Occupancy",
-                            "state_topic": f"{self.topic}/status/{device_uuid}/motion",
-                            "unique_id": motion_unique_id,
-                            "device": device_registry_struct,
-                        }
-                        pub_tasks.append(
-                            self.publish_json_msg(
-                                f"{self.ha_topic}/binary_sensor/{motion_unique_id}/config",
-                                motion_registry_struct
-                            )
+                    try:
+                        pub_tasks.extend(self._discovery_tasks(node_repr, lp))
+                    except Exception as dev_exc:
+                        # One bad device must not stop the rest of the mesh being announced.
+                        failed = True
+                        logger.exception(
+                            f"{lp} Device '{getattr(node_repr, 'name', '?')}' (ID: {getattr(node_repr, 'id', '?')}) "
+                            f"skipped in HASS discovery: {dev_exc}"
                         )
                 if pub_tasks:
-                    await asyncio.gather(*pub_tasks, return_exceptions=True)
+                    results = await asyncio.gather(*pub_tasks, return_exceptions=True)
+                    for res in results:
+                        if isinstance(res, BaseException):
+                            failed = True
+                            logger.error(f"{lp} HASS discovery publish failed: {res!r}")
 
             except aiomqtt.MqttCodeError as mqtt_code_exc:
                 logger.warning(
@@ -1382,7 +1419,7 @@ class MQTTClient:
             except Exception as e:
                 logger.exception(f"{lp} [Exception] -> {e}")
             else:
-                ret = True
+                ret = not failed
         if ret:
             await self.republish_mitm_buttons()
         logger.debug(f"{lp} Discovery complete (success: {ret})")
