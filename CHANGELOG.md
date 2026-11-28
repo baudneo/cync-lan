@@ -1,3 +1,6 @@
+### 0.0.8b2 (pre-release)
+- [[#57](https://github.com/baudneo/cync-lan/pull/57)] - Fix for variable length `home_id` in cloud export, thanks [iReadTOS](https://github.com/iReadTOS)
+
 ### 0.0.8b1 (pre-release)
 - **CyncLAN is now maintained and deployed with Claude (AI).** A human wrote it from raw hex, by hand. The AI now does the upkeep: it refactors, writes the tests and keeps it reliable, and a human reviews every change.
 - Big reliability refactor, back up first and report problems at https://github.com/baudneo/cync-lan/issues
