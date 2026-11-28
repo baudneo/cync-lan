@@ -426,8 +426,26 @@ class CyncCloudAPI:
         fw_ver = str(raw_device["firmwareVersion"])
         # switchID ? maybe links them in their logic?
         raw_id = str(raw_device["deviceID"])
-        home_id = raw_id[:9]
-        raw_dev = raw_id.split(home_id)[1]
+
+        # Home IDs are not always nine digits long.
+        # Use the exported home ID when available, retaining
+        # the legacy prefix length for exports without an ID.
+        exported_home_id = raw_home.get("id")
+        home_id = (
+            str(exported_home_id)
+            if exported_home_id not in (None, "")
+            else raw_id[:9]
+        )
+
+        if not raw_id.startswith(home_id):
+            logger.warning(f"{lp} Device ID does not match its home ID, skipping...")
+            return
+
+        raw_dev = raw_id[len(home_id) :]
+        if len(raw_dev) < 3 or not raw_dev.isascii() or not raw_dev.isdigit():
+            logger.warning(f"{lp} Invalid device ID suffix, skipping...")
+            return
+
         dev_id = int(raw_dev[-3:])
         sub_id = 0
         # Seems the thermostat has a multi-endpoint deviceID but is a single entry
