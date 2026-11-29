@@ -36,7 +36,11 @@ from cync_lan.const import (
 )
 from cync_lan.devices import CyncDevice
 from cync_lan.effects import effect_from_status, effect_names
-from cync_lan.metadata.model_info import DeviceClassification, device_type_map
+from cync_lan.metadata.model_info import (
+    DeviceClassification,
+    device_type_map,
+    effective_model_id,
+)
 from cync_lan.stats import stats
 from cync_lan.structs import EntityState, FanSpeed, GlobalObject
 from cync_lan.utils import send_sigterm
@@ -1239,8 +1243,9 @@ class MQTTClient:
         unique_id = f"{node.home_id}_{node.id}"
         ver_str = format_fw_version(node.version)
         model_str = "Unknown"
-        if node.type in device_type_map:
-            model_str = device_type_map[node.type].model_string
+        info = device_type_map.get(node.type)
+        if info is not None:
+            model_str = info.model_string
         dev_connections = [("bluetooth", node.mac.casefold())]
         if not node.bt_only:
             dev_connections.append(("mac", node.wifi_mac.casefold()))
@@ -1253,6 +1258,8 @@ class MQTTClient:
             "model": model_str,
             "via_device": str(g.uuid),
         }
+        if node.type is not None:
+            device_registry_struct["model_id"] = effective_model_id(node.type, info)
 
         return device_registry_struct
 
@@ -1282,22 +1289,7 @@ class MQTTClient:
 
                     unique_id = f"{node_repr.home_id}_{node_repr.id}"
                     obj_id = f"cync_lan_{unique_id}"
-                    ver_str = format_fw_version(node_repr.version)
-                    model_str = "Unknown"
-                    if node_repr.type in device_type_map:
-                        model_str = device_type_map[node_repr.type].model_string
-                    dev_connections = [("bluetooth", node_repr.mac.casefold())]
-                    if not node_repr.bt_only:
-                        dev_connections.append(("mac", node_repr.wifi_mac.casefold()))
-                    device_registry_struct = {
-                        "identifiers": [unique_id],
-                        "manufacturer": CYNC_MANUFACTURER,
-                        "connections": dev_connections,
-                        "name": node_repr.name,
-                        "sw_version": ver_str,
-                        "model": model_str,
-                        "via_device": str(g.uuid),
-                    }
+                    device_registry_struct = self._get_device_registry(node_repr)
                     entity_registry_struct = {
                         # retain for older HASS versions
                         "object_id": obj_id,

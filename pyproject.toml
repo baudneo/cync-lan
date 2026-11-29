@@ -38,6 +38,7 @@ dev = [
 
 [project.scripts]
 cync-lan = "cync_lan.main:main"
+cync-lan-powercalc = "cync_lan.powercalc:main"
 
 [project.urls]
 Homepage = "https://github.com/baudneo/cync-lan"

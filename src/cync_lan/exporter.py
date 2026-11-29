@@ -12,7 +12,7 @@ from urllib.parse import urlparse
 import aiohttp
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -27,6 +27,7 @@ from cync_lan.const import (
     CYNC_SECRET_KEY,
     CYNC_STATIC_DIR,
 )
+from cync_lan.powercalc import build_profiles_zip
 from cync_lan.structs import GlobalObject
 
 g = GlobalObject()
@@ -265,6 +266,26 @@ async def download_config():
     if os.path.exists(config_path):
         return FileResponse(config_path, filename="cync_mesh.yaml")
     raise HTTPException(status_code=404, detail="Config file not found")
+
+
+@app.get("/api/powercalc/profiles.zip")
+async def download_powercalc_profiles(configured_only: bool = False):
+    """Return a ZIP archive of Powercalc custom profiles ready for /config/powercalc/profiles/."""
+    device_types = None
+    if configured_only and g.ncync_server is not None:
+        device_types = {
+            node.type
+            for node in g.ncync_server.node_devices.values()
+            if node.type is not None
+        }
+    archive = build_profiles_zip(device_types=device_types)
+    return Response(
+        content=archive,
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": 'attachment; filename="cync_lan_powercalc_profiles.zip"'
+        },
+    )
 
 
 class ExportServer:
