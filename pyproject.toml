@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cync_lan"
-version = "0.0.8b2"
+version = "0.0.8b3"
 description = "A Python library for local async MQTT control of Cync/C by GE smart devices (DNS redirection required)"
 readme = "README.md"
 authors = [{name = "baudneo", email = "86508179+baudneo@users.noreply.github.com"}]
@@ -38,6 +38,7 @@ dev = [
 
 [project.scripts]
 cync-lan = "cync_lan.main:main"
+cync-lan-powercalc = "cync_lan.powercalc:main"
 
 [project.urls]
 Homepage = "https://github.com/baudneo/cync-lan"

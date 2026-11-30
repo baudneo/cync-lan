@@ -62,6 +62,8 @@ class LightCharacteristics:
     lumens: Optional[Annotated[int, Field(ge=10)]] = None
     cri: Optional[Annotated[int, Field(ge=5, le=100)]] = None
     wattage: Optional[Annotated[float, Field(ge=0.01, le=5000.0)]] = None
+    min_power: Optional[Annotated[float, Field(ge=0.0, le=5000.0)]] = None
+    standby_power: Optional[Annotated[float, Field(ge=0.0, le=500.0)]] = None
     reveal: bool = False
 
 
@@ -283,7 +285,7 @@ device_type_map = {
     39: DeviceTypeInfo(
         type=DeviceClassification.LIGHT,
         model_name="Paddle Switch",
-        model_id=" CSWONBLPWF1",
+        model_id="CSWONBLPWF1",
         protocol=DeviceProtocol(TCP=True),
         capabilities=SwitchCapabilities(dimmable=True, color=True, tunable_white=True),
     ),
@@ -795,3 +797,17 @@ device_type_map = {
         protocol=DeviceProtocol(TCP=True),
     ),
 }
+
+
+def effective_model_id(
+    device_type: int, info: Optional[DeviceTypeInfo] = None
+) -> str:
+    """Return the stable Home Assistant / Powercalc `model_id` for a Cync device type.
+
+    Uses the real SKU (`model_id`) when known, falling back to `cync_type_<device_type>`.
+    """
+    if info is None:
+        info = device_type_map.get(device_type)
+    if info and info.model_id and info.model_id.strip():
+        return info.model_id.strip()
+    return f"cync_type_{device_type}"

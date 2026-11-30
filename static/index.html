@@ -54,6 +54,20 @@
       </div>
 
       <div id="error" class="hidden text-red-600 font-medium text-center animate__animated animate__shakeX"></div>
+
+      <div class="border-t border-gray-300 my-4"></div>
+      <button id="powercalcButton" onclick="downloadPowercalcProfiles()" class="w-full bg-gray-700 text-white py-2 px-4 rounded-md hover:bg-gray-600 flex items-center justify-center">
+        <span>Download Powercalc Profiles (.zip)</span>
+        <span class="ml-2 relative group focus:outline-none">
+          <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <circle cx="12" cy="12" r="10" stroke-width="2"></circle>
+            <path stroke-width="2" d="M12 16v-4m0-4h.01"></path>
+          </svg>
+          <span class="absolute left-1/2 -translate-x-1/2 mt-2 w-64 p-2 rounded bg-gray-800 text-white text-xs opacity-0 group-hover:opacity-100 transition pointer-events-none z-10">
+            Extract into Home Assistant's /config/powercalc/profiles/ directory, then restart HA or run powercalc.update_library.
+          </span>
+        </span>
+      </button>
     </div>
   </div>
 
@@ -179,6 +193,29 @@
         document.getElementById('successSection').classList.remove('hidden');
       } catch (e) {
         showError("Failed to load config: " + e.message);
+      }
+    }
+
+    async function downloadPowercalcProfiles() {
+      const btn = document.getElementById('powercalcButton');
+      btn.disabled = true;
+      try {
+        const response = await apiFetch(`./api/powercalc/profiles.zip`);
+        if (!response.ok) throw new Error('HTTP ' + response.status);
+        const blob = await response.blob();
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = 'cync_lan_powercalc_profiles.zip';
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        URL.revokeObjectURL(url);
+        showToast('Powercalc profiles downloaded.');
+      } catch (e) {
+        showError('Failed to download Powercalc profiles: ' + e.message);
+      } finally {
+        btn.disabled = false;
       }
     }
 

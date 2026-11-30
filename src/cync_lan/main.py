@@ -2,6 +2,7 @@ import argparse
 import asyncio
 import logging
 import logging.handlers
+import os
 import signal
 import sys
 from functools import partial
@@ -16,6 +17,7 @@ from cync_lan.const import (
     CYNC_DEBUG,
     CYNC_ENABLE_EXPORTER,
     CYNC_LOG_NAME,
+    CYNC_POWERCALC_PROFILES_DIR,
     CYNC_SECRET_KEY,
     CYNC_VERSION,
     EXPORT_SRV_START_TASK_NAME,
@@ -26,6 +28,7 @@ from cync_lan.const import (
 )
 from cync_lan.exporter import ExportServer
 from cync_lan.mqtt_client import MQTTClient
+from cync_lan.powercalc import write_profiles as write_powercalc_profiles
 from cync_lan.server import nCyncServer
 from cync_lan.structs import GlobalObject
 from cync_lan.supervisor import supervise
@@ -99,6 +102,22 @@ class CyncLAN:
         )
         self.config_file = cfg_file = Path(CYNC_CONFIG_FILE_PATH).expanduser().resolve()
         tasks = []
+
+        powercalc_dir = os.environ.get("CYNC_POWERCALC_PROFILES_DIR") or CYNC_POWERCALC_PROFILES_DIR
+        if powercalc_dir:
+            try:
+                written, skipped = write_powercalc_profiles(
+                    Path(powercalc_dir), preserve_user_profiles=True
+                )
+            except OSError as e:
+                logger.warning(
+                    f"{lp} Failed to sync Powercalc profiles to {powercalc_dir!r}: {e}"
+                )
+            else:
+                logger.info(
+                    f"{lp} Synced Powercalc profiles to {powercalc_dir} "
+                    f"(written: {written}, preserved user profiles: {skipped})"
+                )
 
         nodes = None
         if cfg_file.exists():

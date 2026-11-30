@@ -27,6 +27,7 @@ __all__ = [
     "CYNC_UUID_PATH",
     "LOCAL_TZ",
     "CYNC_CONFIG_DIR",
+    "CYNC_POWERCALC_PROFILES_DIR",
     "CYNC_ENABLE_EXPORTER",
     "CYNC_BASE_DIR",
     "CYNC_STATIC_DIR",
@@ -176,6 +177,12 @@ if CYNC_CFGAPPEND_DIR is not None and CYNC_CFGAPPEND_DIR:
 
 CYNC_CONFIG_DIR = os.environ.get(
     "CYNC_CONFIG_DIR", f"{CYNC_BASE_DIR}{CYNC_CFGAPPEND_DIR}"
+)
+# Optional path (e.g. a mounted Home Assistant /config/powercalc/profiles directory).
+# When set, cync-lan writes/refreshes generated Powercalc profiles there on startup
+# while preserving any user-customized model.json files.
+CYNC_POWERCALC_PROFILES_DIR: Optional[str] = (
+    os.environ.get("CYNC_POWERCALC_PROFILES_DIR") or None
 )
 
 CYNC_CONFIG_FILE_PATH: str = f"{CYNC_CONFIG_DIR}/cync_mesh.yaml"
