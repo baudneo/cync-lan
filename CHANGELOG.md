@@ -1,3 +1,10 @@
+### 0.0.8b3 (pre-release)
+- Add Home Assistant [Powercalc](./docs/powercalc.md) custom profile support built from light `wattage` metadata:
+  - MQTT discovery now emits `device.model_id` (real SKU when known, falling back to `cync_type_<id>`) so Powercalc can reliably match Cync devices
+  - Generate Powercalc `linear` custom profiles (`savant/manufacturer.json` + `savant/<model_id>/model.json`) via the export web UI (**Download Powercalc Profiles (.zip)** / `GET /api/powercalc/profiles.zip`), CLI (`python -m cync_lan.powercalc` / `cync-lan-powercalc`), or optional startup sync (`CYNC_POWERCALC_PROFILES_DIR`, preserving user-measured LUT profiles)
+  - Add optional `min_power` and `standby_power` fields to `LightCharacteristics` for per-model measured overrides
+  - Strip stray leading whitespace on device type 39's `model_id`
+
 ### 0.0.8b2 (pre-release)
 - [[#57](https://github.com/baudneo/cync-lan/pull/57)] - Fix for variable length `home_id` in cloud export, thanks [iReadTOS](https://github.com/iReadTOS)
 

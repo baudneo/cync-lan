@@ -200,6 +200,7 @@ For the `yes` / `no` value, the user input is cast to a lower case string stripp
 | `CYNC_CFGAPPEND_DIR`         | Directory for persistent files (config, uuid, etc.) This is **appended** to `CYNC_BASE_DIR`                    | `/config`                             | str  |
 | `CYNC_STATIC_DIR`            | Absolute path to where the index.html and css/js dirs/files are stored                                         | `{CYNC_BASE_DIR}/www`                 | str  |
 | `CYNC_CONFIG_DIR`            | Absolute path to where the persistent files are stored (cync_mesh.yaml, uuid.txt and .cloud_auth.yaml)         | `{CYNC_BASE_DIR}{CYNC_CFGAPPEND_DIR}` | str  |
+| `CYNC_POWERCALC_PROFILES_DIR`| Optional directory to auto-sync generated Home Assistant Powercalc profiles on startup (e.g. `/config/powercalc/profiles`) | unset | str  |
 
 ---
 
@@ -216,6 +217,9 @@ date with the latest Home Assistant MQTT JSON schema.
 Cync-LAN uses the MQTT discovery mechanism in Home Assistant to 
 automatically add devices. You can control the Home Assistant MQTT 
 topic via the environment variable `CYNC_HASS_TOPIC` (default: `homeassistant`).
+
+#### Powercalc Integration
+Cync-LAN emits a stable `model_id` in Home Assistant MQTT discovery and can generate custom [Powercalc](https://docs.powercalc.nl/) profiles from the built-in light `wattage` metadata. See [docs/powercalc.md](./docs/powercalc.md) for setup instructions and how to measure full LUT power curves with the Powercalc Measure app.
 
 ---
 
