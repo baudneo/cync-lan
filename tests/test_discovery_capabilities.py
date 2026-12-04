@@ -99,3 +99,25 @@ async def test_one_broken_device_does_not_abort_the_rest(client):
     uids = {conf.get("unique_id") for _, conf in client.published}
     assert {"123_1", "123_3"} <= uids
     assert ret is False  # the skipped device is still reported as a failed discovery
+
+
+async def test_discovery_does_not_publish_empty_delete_payload(client):
+    """Issue #59: publishing b'' to a discovery config topic deletes HA's entity registry
+    entry, wiping out any user-renamed entity_ids on every restart / HA birth."""
+    raw_calls = []
+
+    class _Recorder:
+        async def publish(self, topic, payload=b"", **kw):
+            raw_calls.append((topic, payload))
+
+    client.client = _Recorder()
+    m.g.ncync_server = _Server([_dev(1, 5), _dev(2, 170)])
+
+    ret = await client.homeassistant_discovery()
+
+    assert ret is True
+    assert len(raw_calls) == 2
+    for topic, payload in raw_calls:
+        assert topic.endswith("/config")
+        assert payload != b""
+        assert json.loads(payload)["unique_id"] in {"123_1", "123_2"}
