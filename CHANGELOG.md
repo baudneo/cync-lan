@@ -1,3 +1,7 @@
+### 0.0.8b4 (pre-release)
+- [[#60](https://github.com/baudneo/cync-lan/pull/60)] - HASS discovery no longer aborts the whole mesh when a device type has `capabilities=None` (types 148, 151, 152, 224), and isolates per-device discovery failures so the rest of the mesh is still announced; thanks [jsandai](https://github.com/jsandai)
+- [[#59](https://github.com/baudneo/cync-lan/issues/59)] - Preserve user-renamed Home Assistant `entity_id`s across restarts and HA birth re-announces by dropping the empty `b""` delete payload before discovery config publishes; thanks [jsandai](https://github.com/jsandai) for reporting and diagnosing!
+
 ### 0.0.8b3 (pre-release)
 - Add Home Assistant [Powercalc](./docs/powercalc.md) custom profile support built from light `wattage` metadata:
   - MQTT discovery now emits `device.model_id` (real SKU when known, falling back to `cync_type_<id>`) so Powercalc can reliably match Cync devices

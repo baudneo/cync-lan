@@ -1230,9 +1230,6 @@ class MQTTClient:
 
         try:
             if not MQTT_DEAD:
-                # delete existing device in preperation for new device, seems to fix the entity_id '_x' issue
-                await self.client.publish(tpc, b"", qos=0, retain=False)
-                await asyncio.sleep(0.1)
                 await self.client.publish(
                     tpc,
                     json.dumps(registry_struct).encode(),
