@@ -570,7 +570,7 @@ class CyncDevice:
 
                 if bridge_device.mitm_mode is True:
                     logger.debug(
-                        f"{lp} MITM mode active for this device: {bridge_device.ip_address} (ID: {bridge_device.node.id})"
+                        f"{lp} MITM mode active for this device: {bridge_device.ip_address} (ID: {getattr(bridge_device.node, 'id', None)})"
                         f" not writing data >>> \n\n{full_packet.hex(" ")}")
                 else:
                     m_cb.id = cmsg_id
@@ -580,7 +580,7 @@ class CyncDevice:
                     tasks.append(bridge_device.write(full_packet))
                     str_appnd = "..."
                     if CYNC_RAW:
-                        str_appnd = (f' state to device ({bridge_device.ip_address}[{bridge_device.node.id}|queue_id: {bridge_device.queue_id.hex(" ")}):\n'
+                        str_appnd = (f' state to device ({bridge_device.ip_address}[{getattr(bridge_device.node, "id", None)}|queue_id: {bridge_device.queue_id.hex(" ")}):\n'
                                      f'HEX: {full_packet.hex(" ")}\n'
                                      f'INT: {bytes2list(full_packet)}\n')
                         logger.debug(f"{lp} Sending{str_appnd}")
