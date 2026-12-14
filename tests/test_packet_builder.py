@@ -1,5 +1,7 @@
 """Characterization tests: pin the exact bytes PacketBuilder produces today."""
 
+from datetime import datetime, timedelta, timezone
+
 import pytest
 
 from cync_lan.packet.builder import PacketBuilder as PB
@@ -7,14 +9,53 @@ from cync_lan.packet.framer import PacketFramer
 
 QID = bytes([0x39, 0x87, 0xC8, 0x57])
 MID = bytes([0x01, 0x02, 0x03])
+CDT = timezone(timedelta(hours=-5))
 
 
 def test_fixed_acks():
     assert PB.build_23_ack() == bytes.fromhex("28 00 00 00 02 00 00")
     assert PB.build_d3_ack() == bytes.fromhex("d8 00 00 00 00")
-    assert PB.build_c3_ack() == bytes.fromhex(
+
+
+def test_c3_ack_reproduces_the_old_fixed_ack_for_its_timestamp():
+    # The fixed ack this replaced decodes to Sun 2024-03-10 12:04:31 UTC-05:00.
+    assert PB.build_c3_ack(datetime(2024, 3, 10, 12, 4, 31, tzinfo=CDT)) == bytes.fromhex(
         "c8 00 00 00 0b 0d 07 e8 03 0a 01 0c 04 1f fe 0c"
     )
+
+
+def test_c3_ack_carries_the_given_time():
+    # Mon 2024-03-11 01:14:22 as captured from the cloud (docs/debugging_sessions);
+    # Saturday checks the day-of-week wrap (Sunday=1 .. Saturday=7).
+    assert PB.build_c3_ack(datetime(2024, 3, 11, 1, 14, 22, tzinfo=CDT))[6:] == bytes.fromhex(
+        "07 e8 03 0b 02 01 0e 16 fe 0c"
+    )
+    assert PB.build_c3_ack(datetime(2026, 12, 19, 23, 59, 58, tzinfo=CDT))[6:14] == bytes.fromhex(
+        "07 ea 0c 13 07 17 3b 3a"
+    )
+
+
+@pytest.mark.parametrize(
+    ("offset", "expected"),
+    [
+        (timedelta(hours=-6), "fd a8"),  # -600 = CST: a hard-coded fe 0c shifts the clock by an hour
+        (timedelta(hours=5, minutes=30), "02 12"),  # +530
+        (timedelta(hours=-3, minutes=-30), "fe b6"),  # -330
+        (timedelta(0), "00 00"),
+    ],
+)
+def test_c3_ack_offset_is_signed_hhmm(offset, expected):
+    ack = PB.build_c3_ack(datetime(2026, 12, 14, 15, 0, 0, tzinfo=timezone(offset)))
+    assert ack[-2:] == bytes.fromhex(expected)
+
+
+def test_c3_ack_defaults_to_now():
+    before = datetime.now().replace(microsecond=0)
+    ack = PB.build_c3_ack()
+    year = int.from_bytes(ack[6:8], "big")
+    stamped = datetime(year, ack[8], ack[9], ack[11], ack[12], ack[13])
+    assert len(ack) == 16
+    assert before <= stamped <= datetime.now()
 
 
 def test_83_and_43_and_73_acks():
