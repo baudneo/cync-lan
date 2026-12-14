@@ -16,6 +16,8 @@ class PacketBuilder:
     APP_HEADERS = APP_REQUEST_HEADERS + APP_RESPONSE_HEADERS
 
     # Device packet families
+    # XLink activation: the first packet a factory-reset Wi-Fi device sends, before it has a device id / auth code
+    DEVICE_REQUEST_X03 = (0x03,)
     DEVICE_REQUEST_X23 = (0x23,)
     DEVICE_REQUEST_XC3 = (0xC3,)
     DEVICE_REQUEST_XD3 = (0xD3,)
@@ -25,7 +27,7 @@ class PacketBuilder:
     DEVICE_REQUEST_X43 = (0x43,)
     DEVICE_REQUEST_XA3 = (0xA3,)
     DEVICE_REQUEST_XAB = (0xAB,)
-    DEVICE_REQUEST_HEADERS = (0x23, 0xC3, 0xD3, 0x83, 0x73, 0x7B, 0x43, 0xA3, 0xAB)
+    DEVICE_REQUEST_HEADERS = (0x03, 0x23, 0xC3, 0xD3, 0x83, 0x73, 0x7B, 0x43, 0xA3, 0xAB)
 
     DEVICE_RESPONSE_AUTH_ACK = (0x28, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00)
     # todo: how is this built?
@@ -53,7 +55,7 @@ class PacketBuilder:
     DEVICE_RESPONSE_X78_BASE = (0x78, 0x00, 0x00, 0x00)
     DEVICE_RESPONSE_X7B_BASE = (0x7B, 0x00, 0x00, 0x00)
 
-    DEVICE_HEADERS = (0x23, 0xC3, 0xD3, 0x83, 0x73, 0x7B, 0x78, 0x43, 0xA3, 0xAB)
+    DEVICE_HEADERS = (0x03, 0x23, 0xC3, 0xD3, 0x83, 0x73, 0x7B, 0x78, 0x43, 0xA3, 0xAB)
     ALL_HEADERS = DEVICE_HEADERS + APP_REQUEST_HEADERS + APP_RESPONSE_HEADERS
 
     @staticmethod
@@ -75,6 +77,23 @@ class PacketBuilder:
     @classmethod
     def is_app_request(cls, packet_type: int) -> bool:
         return packet_type in cls.APP_HEADERS
+
+    @staticmethod
+    def build_03_ack(device_id: bytes, auth_code: bytes) -> bytes:
+        """
+        Answer an XLink activation (0x03) request.
+
+        Layout: 0x08 | 4-byte BE length | 0x00 result | 4-byte device id | 2-byte BE auth length | auth code.
+        The device stores the id and auth code in flash and immediately logs in with them (0x23 bytes 6..9 and
+        12..27), and never sends 0x03 again until it is factory reset. The auth code must be ASCII with no NUL bytes:
+        the device reads it back with strlen().
+        """
+        PacketBuilder._require_len("device_id", device_id, 4)
+        PacketBuilder._require_len("auth_code", auth_code, 16)
+        if b"\x00" in auth_code or not auth_code.isascii():
+            raise ValueError("auth_code must be 16 ASCII bytes with no NUL")
+        payload = b"\x00" + device_id + len(auth_code).to_bytes(2, "big") + auth_code
+        return bytes([0x08]) + len(payload).to_bytes(4, "big") + payload
 
     @staticmethod
     def build_23_ack() -> bytes:

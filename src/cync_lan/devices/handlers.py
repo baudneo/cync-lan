@@ -2,6 +2,7 @@ import asyncio
 import logging
 import logging.handlers
 import random
+import secrets
 import struct
 from typing import Optional
 
@@ -29,7 +30,27 @@ g = GlobalObject()
 
 
 class PacketHandlersMixin:
-    """Per-packet-type handlers (0x23/43/73/83/A3...) for a CyncTCPSession."""
+    """Per-packet-type handlers (0x03/23/43/73/83/A3...) for a CyncTCPSession."""
+
+    @staticmethod
+    def _new_activation_creds() -> tuple:
+        """
+        A device id + auth code for an activating device. The device only echoes them back in its 0x23 login and
+        cync-lan does not validate logins, so they only need to be unique among live sessions (the id is the session's
+        queue_id). Positive 31-bit, non-zero, like the cloud-issued ids.
+        """
+        server = getattr(g, "ncync_server", None)
+        in_use = {
+            bytes(getattr(s, "queue_id", b"") or b"")
+            for s in (getattr(server, "tcp_connections", None) or {}).values()
+            if s is not None
+        }
+        while True:
+            device_id = secrets.token_bytes(4)
+            device_id = bytes([device_id[0] & 0x7F]) + device_id[1:]
+            if device_id != bytes(4) and device_id not in in_use:
+                break
+        return device_id, secrets.token_hex(8).upper().encode()
 
     async def _dispatch_device_request(
         self,
@@ -42,7 +63,22 @@ class PacketHandlersMixin:
         lp: str,
     ):
         """Routes device requests to their specific parsing logic."""
-        if pkt_type == 0x23:
+        if pkt_type == 0x03:
+            # 03 | len | 03 version | 00 06 mac len | <wifi mac> | ... | 32-hex proof | 00
+            mac_len = int.from_bytes(raw_data[6:8], "big") if len(raw_data) >= 8 else 0
+            wifi_mac = ":".join(f"{b:02X}" for b in raw_data[8:8 + mac_len]) if 0 < mac_len <= 8 else "?"
+            if self.mitm_mode:
+                logger.debug(f"{lp} ACTIVATION request from Wi-Fi MAC {wifi_mac}, MITM mode: leaving it to the cloud")
+            else:
+                device_id, auth_code = self._new_activation_creds()
+                logger.info(
+                    f"{lp} ACTIVATION request (first contact after a factory reset) from Wi-Fi MAC {wifi_mac}: "
+                    f"assigning device id {device_id.hex(' ')}. Add the device to cync_mesh.yaml (wifi_mac: {wifi_mac}) "
+                    f"if it isn't there yet."
+                )
+                await self.write(PacketBuilder.build_03_ack(device_id, auth_code))
+
+        elif pkt_type == 0x23:
             self.queue_id = raw_data[6:10]
             # a device can re-send 0x23; never stack watchers (each would close the session)
             old_watcher = self.tasks.dev_conn_watcher
