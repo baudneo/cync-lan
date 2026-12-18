@@ -1,4 +1,7 @@
 import struct
+from datetime import datetime
+
+from cync_lan.const import LOCAL_TZ
 
 __all__ = [
     "PacketBuilder",
@@ -30,7 +33,7 @@ class PacketBuilder:
     DEVICE_REQUEST_HEADERS = (0x03, 0x23, 0xC3, 0xD3, 0x83, 0x73, 0x7B, 0x43, 0xA3, 0xAB)
 
     DEVICE_RESPONSE_AUTH_ACK = (0x28, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00)
-    # todo: how is this built?
+    # decodes to Sun 2024-03-10 12:04:31 UTC-05:00; build_c3_ack sends the current time instead
     DEVICE_RESPONSE_CONNECTION_ACK = (
         0xC8,
         0x00,
@@ -118,8 +121,29 @@ class PacketBuilder:
         return bytes([0xA3, 0x00, 0x00, 0x00, 0x07]) + queue_id + msg_id
 
     @staticmethod
-    def build_c3_ack() -> bytes:
-        return bytes(PacketBuilder.DEVICE_RESPONSE_CONNECTION_ACK)
+    def build_c3_ack(now: datetime | None = None) -> bytes:
+        """Reply to a 0xC3 connection request; the device sets its clock from it.
+
+        Layout (from the cloud acks in docs/debugging_sessions): header `C8 00 00 00 0B`, `0D`, year u16 BE,
+        month, day, day of week (Sunday=1, Java Calendar), hour, minute, second, then
+        the UTC offset as a signed int16 BE in +-hhmm (`FE 0C` = -500 = UTC-05:00).
+        A fixed date resets Wi-Fi devices to it on their first connect after power-on,
+        and a wrong offset shifts the hour, so send local time (`LOCAL_TZ`) with its real offset.
+        """
+        if now is None:
+            now = datetime.now(LOCAL_TZ)
+        elif now.tzinfo is None:
+            now = now.replace(tzinfo=LOCAL_TZ)
+        offset_min = int(now.utcoffset().total_seconds()) // 60
+        sign = -1 if offset_min < 0 else 1
+        hours, minutes = divmod(abs(offset_min), 60)
+        day_of_week = now.isoweekday() % 7 + 1
+        return (
+            bytes(PacketBuilder.DEVICE_RESPONSE_CONNECTION_ACK[:6])
+            + struct.pack(">H", now.year)
+            + bytes([now.month, now.day, day_of_week, now.hour, now.minute, now.second])
+            + struct.pack(">h", sign * (hours * 100 + minutes))
+        )
 
     @staticmethod
     def build_d3_ack() -> bytes:
