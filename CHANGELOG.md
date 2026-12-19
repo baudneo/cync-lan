@@ -1,3 +1,6 @@
+### 0.0.8b6 (pre-release)
+- [[#65](https://github.com/baudneo/cync-lan/pull/65)] - Send the current local time and UTC offset (`LOCAL_TZ`) in the `0xC3` connection ack instead of a fixed March 2024 timestamp, so Wi-Fi devices set and keep an accurate clock after power-on; thanks [jsandai](https://github.com/jsandai)
+
 ### 0.0.8b5 (pre-release)
 - [[#63](https://github.com/baudneo/cync-lan/pull/63)] - Answer XLink activation (`0x03`) requests from factory-reset Wi-Fi devices with a locally-minted device ID and auth code so they can log in over Wi-Fi without the Cync cloud (MITM mode leaves activation to the cloud); thanks [jsandai](https://github.com/jsandai)
 - [[#64](https://github.com/baudneo/cync-lan/pull/64)] - Fix `AttributeError` in `send_command()` when `CYNC_RAW` (or MITM debug) logging runs on a bridge whose `node` is `None`, which previously dropped the command; thanks [jsandai](https://github.com/jsandai)
