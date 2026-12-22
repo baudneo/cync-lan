@@ -142,10 +142,25 @@ async def test_its_own_connection_is_recognised_and_its_rows_count(env):
     assert env.sent() == []
     await env.receive(OWN_MESH_INFO)
     assert env.switch.tcp_session is env.session and env.session.node is env.switch
-    # connected, so controllable; the state stays unknown until it reports one
-    assert env.switch.online is True and env.sent() == [b"None"]
-    await env.switch.handle_entity_update(own_row(1), from_pkt="0x83", bridge_ip="10.0.0.1")
-    assert env.sent() == [b"None", b"ON"]
+    assert env.switch.online is True and env.sent()[-1] == b"ON"  # the power in its own row
+    await env.switch.handle_entity_update(own_row(0), from_pkt="0x83", bridge_ip="10.0.0.1")
+    assert env.sent()[-1] == b"OFF"
+
+
+async def test_its_own_mesh_info_gives_the_state_when_its_answer_does_not(env):
+    # settled at off, the switch answered 0x32 for 50 minutes on 2026-12-22, so a restart left it unknown
+    await env.receive(ANSWER_OFF.replace(b"\x01\x00\x05", b"\x01\x00\x32"))
+    assert env.sent() == []
+    off = bytearray(OWN_MESH_INFO)
+    off[23] = off[27] = 0
+    await env.receive(bytes(off))
+    assert env.sent()[-1] == b"OFF"
+
+
+async def test_its_mesh_info_does_not_override_a_known_state(env):
+    await env.receive(OFF)
+    await env.receive(OWN_MESH_INFO)  # says on
+    assert env.sent() == [b"OFF"]
 
 
 async def test_other_bridges_blank_rows_stay_ignored_next_to_its_own_connection(env):
@@ -190,6 +205,23 @@ async def test_losing_its_connection_asks_the_mesh_before_marking_it_offline(env
     await env.switch._recheck_reachable(grace=0, answer=0)
     assert [c.args[0][0] for c in other.write.await_args_list].count(0x73) == 1
     assert env.switch.online is answers
+
+
+async def test_an_unclear_answer_still_proves_it_has_power(env):
+    await env.receive(OWN_MESH_INFO)
+    await env.receive(OFF)
+    other = bridge()
+
+    async def ask(data):
+        if data[0] == 0x73:
+            await other._handle_83_packet(ANSWER_OFF.replace(b"\x01\x00\x05", b"\x01\x00\x32"), b"\x00\x00\x00", b"", "t:")
+        return True
+
+    other.write = AsyncMock(side_effect=ask)
+    m.g.ncync_server.get_dev_tcp_pool = AsyncMock(return_value=[other])
+    env.session._closed = True
+    await env.switch._recheck_reachable(grace=0, answer=0)
+    assert env.switch.online is True and env.sent()[-1] == b"OFF"
 
 
 async def test_with_no_other_bridge_a_lost_connection_means_offline(env):

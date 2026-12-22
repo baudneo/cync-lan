@@ -4,6 +4,7 @@ import logging.handlers
 import random
 import secrets
 import struct
+import time
 from typing import Optional
 
 from cync_lan.const import (
@@ -350,6 +351,7 @@ class PacketHandlersMixin:
         value = note[4]
         # seen on a type 52: 0x05 off, 0x9d-0xa8 on. Anything in between is left alone rather than guessed.
         if value != 0x05 and value < 0x80:
+            device.note_ts = time.monotonic()  # but it does have power
             return False
         power = 0 if value == 0x05 else 1
         logger.debug(f"{lp} {device.name} ({device.id}) reports {'ON' if power else 'OFF'} (0x{value:02x})")
@@ -375,6 +377,10 @@ class PacketHandlersMixin:
                 device.online = True
                 for entity in device.entities.values():
                     await g.mqtt_client.parse_entity_state(entity, from_pkt="'own connection'")
+            if not device.note_received and len(packet_data) > 23:
+                # a switch that has been off for a while can answer with a value that is neither on nor off (0x32 for
+                # 50 minutes), but its own row still has its power
+                await device.handle_state_note(1 if packet_data[23] else 0)
         return True
 
     async def _query_note_switches(self, unknown_only: bool = False, only: Optional["CyncDevice"] = None) -> bool:
