@@ -358,10 +358,10 @@ device_type_map = {
         capabilities=SwitchCapabilities(dimmable=True, color=True, tunable_white=True),
     ),
     52: DeviceTypeInfo(
-        type=DeviceClassification.SWITCH,
+        type=DeviceClassification.LIGHT,
         model_name="Toggle Switch",
         protocol=DeviceProtocol(TCP=True),
-        capabilities=SwitchCapabilities(dimmable=False),
+        capabilities=SwitchCapabilities(dimmable=True, color=True, tunable_white=True),
     ),
     53: DeviceTypeInfo(
         type=DeviceClassification.LIGHT,

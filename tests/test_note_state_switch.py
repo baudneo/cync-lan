@@ -3,6 +3,7 @@
 The packets are real ones, captured on 2026-12-22 while the switch was turned on and off through three Wi-Fi bridges.
 """
 import asyncio
+import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -43,7 +44,7 @@ async def env(monkeypatch):
 
     return SimpleNamespace(
         switch=switch, client=client, session=session, receive=receive,
-        sent=lambda: [c.args[1] for c in client.pub_entity_state.await_args_list],
+        sent=lambda: [json.loads(c.args[1])["state"] for c in client.pub_entity_state.await_args_list],
     )
 
 
@@ -58,13 +59,13 @@ def bridge(ip="10.0.0.2"):
 async def test_its_own_reports_drive_the_state(env):
     await env.receive(ON)
     await env.receive(OFF)
-    assert env.sent() == [b"ON", b"OFF"]
+    assert env.sent() == ["ON", "OFF"]
     assert env.switch.online is True
 
 
 async def test_a_byte_escaped_earlier_in_the_packet_does_not_hide_the_report(env):
     await env.receive(ON.replace(b"\x31\xd6\x6c", b"\x7d\x5e\xd6\x6c"))
-    assert env.sent() == [b"ON"]
+    assert env.sent() == ["ON"]
 
 
 @pytest.mark.parametrize("packet", [OTHER_NOTE, ON.replace(b"\x00\xa8", b"\x00\x3a")])
@@ -78,7 +79,7 @@ async def test_blank_mesh_rows_neither_turn_it_off_nor_vote_it_offline(env):
     for seen in (1, 0):
         row = EntityState(dev_id=30, name="Porch", power=0, recently_seen=seen)
         await env.switch.handle_entity_update(row, from_pkt="0x73", bridge_ip="10.0.0.1")
-    assert env.sent() == [b"ON"]
+    assert env.sent() == ["ON"]
     assert env.switch.online is True
 
 
@@ -112,7 +113,7 @@ async def test_each_bridge_asks_for_the_state_when_it_connects(env, monkeypatch)
         bytes.fromhex("7e 05 00 00 00 f8 8e 0c 00 05 00 00 00 00 1e 00 ea 11 02 10 03 cd 7e")
     )
     await env.receive(ANSWER_OFF)
-    assert env.sent() == [b"OFF"]
+    assert env.sent() == ["OFF"]
     assert env.switch.online is True
 
 
@@ -142,9 +143,9 @@ async def test_its_own_connection_is_recognised_and_its_rows_count(env):
     assert env.sent() == []
     await env.receive(OWN_MESH_INFO)
     assert env.switch.tcp_session is env.session and env.session.node is env.switch
-    assert env.switch.online is True and env.sent()[-1] == b"ON"  # the power in its own row
+    assert env.switch.online is True and env.sent()[-1] == "ON"  # the power in its own row
     await env.switch.handle_entity_update(own_row(0), from_pkt="0x83", bridge_ip="10.0.0.1")
-    assert env.sent()[-1] == b"OFF"
+    assert env.sent()[-1] == "OFF"
 
 
 async def test_its_own_mesh_info_gives_the_state_when_its_answer_does_not(env):
@@ -154,13 +155,13 @@ async def test_its_own_mesh_info_gives_the_state_when_its_answer_does_not(env):
     off = bytearray(OWN_MESH_INFO)
     off[23] = off[27] = 0
     await env.receive(bytes(off))
-    assert env.sent()[-1] == b"OFF"
+    assert env.sent()[-1] == "OFF"
 
 
 async def test_its_mesh_info_does_not_override_a_known_state(env):
     await env.receive(OFF)
     await env.receive(OWN_MESH_INFO)  # says on
-    assert env.sent() == [b"OFF"]
+    assert env.sent() == ["OFF"]
 
 
 async def test_other_bridges_blank_rows_stay_ignored_next_to_its_own_connection(env):
@@ -169,7 +170,7 @@ async def test_other_bridges_blank_rows_stay_ignored_next_to_its_own_connection(
     for ip in ("10.0.0.2", None):
         await env.switch.handle_entity_update(own_row(0), from_pkt="0x73", bridge_ip=ip)
     await env.switch.handle_entity_update(own_row(0, seen=0), from_pkt="0x83", bridge_ip="10.0.0.1")
-    assert env.sent() == [b"ON"] and env.switch.online is True
+    assert env.sent() == ["ON"] and env.switch.online is True
 
 
 async def test_another_devices_mesh_info_does_not_claim_the_connection(env):
@@ -185,7 +186,7 @@ async def test_reports_still_count_after_its_own_connection_drops(env):
     env.session._closed = True
     await env.receive(ON)
     await env.switch.handle_entity_update(own_row(0), from_pkt="0x83", bridge_ip="10.0.0.1")
-    assert env.sent() == [b"ON"]
+    assert env.sent() == ["ON"]
 
 
 @pytest.mark.parametrize("answers", [True, False])
@@ -221,7 +222,7 @@ async def test_an_unclear_answer_still_proves_it_has_power(env):
     m.g.ncync_server.get_dev_tcp_pool = AsyncMock(return_value=[other])
     env.session._closed = True
     await env.switch._recheck_reachable(grace=0, answer=0)
-    assert env.switch.online is True and env.sent()[-1] == b"OFF"
+    assert env.switch.online is True and env.sent()[-1] == "OFF"
 
 
 async def test_with_no_other_bridge_a_lost_connection_means_offline(env):
@@ -266,7 +267,7 @@ async def test_shutdown_starts_no_check(env):
 async def test_a_config_entry_without_endpoints_still_reports(env):
     env.switch.entities = {}
     await env.receive(ON)
-    assert env.sent() == [b"ON"]
+    assert env.sent() == ["ON"]
 
 
 async def test_escaped_bytes_in_its_packets(env):
@@ -323,3 +324,24 @@ async def test_first_connect_keeps_a_switch_that_is_already_reachable(env):
         await env.client._run_session(1)
     env.client.pub_online.assert_awaited_once_with(30, True)
     assert len(env.sent()) == 1  # the state too: HA didn't know the entity when it was first published
+
+
+async def test_it_is_a_light_so_its_cync_group_can_be_given_a_colour(env):
+    env.client.client = SimpleNamespace(publish=AsyncMock())
+    await env.client._publish_entity(env.switch, {"default_entity_id": "porch"}, "1-30")
+    topic, payload = env.client.client.publish.await_args.args
+    assert "/light/" in topic
+    assert json.loads(payload)["supported_color_modes"] == ["color_temp", "rgb"]
+
+
+async def test_its_state_is_unknown_until_it_reports(env):
+    await env.client.parse_entity_state(env.switch.entities[0])
+    await env.receive(OFF)
+    assert env.sent() == [None, "OFF"]
+
+
+async def test_its_own_report_keeps_the_colour_the_group_was_given(env):
+    await env.client.update_rgb(env.switch, (255, 0, 0))
+    await env.receive(ON)
+    last = json.loads(env.client.pub_entity_state.await_args.args[1])
+    assert last["state"] == "ON" and last["color"] == {"r": 255, "g": 0, "b": 0}

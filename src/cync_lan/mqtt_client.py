@@ -1077,9 +1077,11 @@ class MQTTClient:
             mqtt_dev_state = power_status.encode()
 
         elif node.is_plug or node.is_switch:
-            # Home Assistant reads the payload "None" as "unknown"
-            waiting = getattr(node, "reports_by_note", False) and not node.note_received
-            mqtt_dev_state = b"None" if waiting else power_status.encode()
+            mqtt_dev_state = power_status.encode()
+
+        elif getattr(node, "reports_by_note", False) and not node.note_received:
+            # Home Assistant shows a null state as "unknown"
+            mqtt_dev_state = b'{"state": null}'
 
         else:
             if entity.brightness is not None:

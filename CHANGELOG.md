@@ -1,5 +1,5 @@
 ### Unreleased
-- Support the wired toggle switch (type 52): it is exposed as a `switch`, its on/off is read from the `0x83` note it sends when it changes, and each bridge asks for it when it connects, so the state is right after a restart. If the switch has its own Wi-Fi connection, that connection's status rows count too. **An existing type 52 changes from a `light` to a `switch` entity**, so automations and dashboards that use the light need updating
+- Read the real state of the wired toggle switch (type 52). It stays a `light`, so its Cync group can still be controlled through it. Its on/off is read from the `0x83` note it sends when it changes, and each bridge asks for it when it connects, so the state is right after a restart. If the switch has its own Wi-Fi connection, that connection's status rows count too
 
 ### 0.0.8b6 (pre-release)
 - [[#65](https://github.com/baudneo/cync-lan/pull/65)] - Send the current local time and UTC offset (`LOCAL_TZ`) in the `0xC3` connection ack instead of a fixed March 2024 timestamp, so Wi-Fi devices set and keep an accurate clock after power-on; thanks [jsandai](https://github.com/jsandai)
