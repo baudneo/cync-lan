@@ -48,6 +48,14 @@ async def env(monkeypatch):
     )
 
 
+SETTINGS, STATE = b"\x10\x01", b"\x10\x03"
+
+
+def asked(session):
+    """What was asked of the switch through this session, in order."""
+    return [c.args[0][-4:-2] for c in session.write.await_args_list if b"\xea\x11\x02" in c.args[0]]
+
+
 def bridge(ip="10.0.0.2"):
     session = CyncTCPSession(None, None, ip)
     session.queue_id = b"\x00\x00\x00\x02"
@@ -98,7 +106,7 @@ async def test_a_bridge_connecting_does_not_bring_back_a_switch_that_lost_power(
     assert env.switch.online is False and env.sent() == []
     other.write.reset_mock()
     await other._query_note_switches(unknown_only=True)  # the periodic refresh keeps asking
-    other.write.assert_awaited_once()
+    assert asked(other) == [SETTINGS, STATE]
 
 
 async def test_each_bridge_asks_for_the_state_when_it_connects(env, monkeypatch):
@@ -117,14 +125,14 @@ async def test_each_bridge_asks_for_the_state_when_it_connects(env, monkeypatch)
     assert env.switch.online is True
 
 
-async def test_mesh_refresh_asks_again_only_while_the_state_is_unknown(env):
+async def test_mesh_refresh_asks_for_the_state_only_while_it_is_unknown(env):
     env.session.queue_id = b"\x00\x00\x00\x01"
     await env.session._query_note_switches(unknown_only=True)
-    assert env.session.write.await_count == 1
+    assert asked(env.session) == [SETTINGS, STATE]
     await env.receive(ANSWER_OFF)
     env.session.write.reset_mock()
     await env.session._query_note_switches(unknown_only=True)
-    env.session.write.assert_not_awaited()
+    assert asked(env.session) == [SETTINGS]  # these can be changed in the app at any time
 
 
 # the switch's own MeshInfo over its own Wi-Fi, 2026-12-22 (first two rows of 17); row 1 is itself
@@ -345,3 +353,49 @@ async def test_its_own_report_keeps_the_colour_the_group_was_given(env):
     await env.receive(ON)
     last = json.loads(env.client.pub_entity_state.await_args.args[1])
     assert last["state"] == "ON" and last["color"] == {"r": 255, "g": 0, "b": 0}
+
+
+# its answers to the settings question, before and after it was set to control smart bulbs (2026-12-22)
+OWN_LOAD = bytes.fromhex(
+    "7e a1 00 00 00 fa 8e 20 00 8c b3 4c 1e 00 00 00 ea 11 02 1e 81 70 00 01 00 01 64 10 64" + " 00" * 12 + " 3d 7e")
+SMART_BULBS = bytes.fromhex(
+    "7e a4 00 00 00 fa 8e 20 00 3b 2a ee 1e 00 00 00 ea 11 02 1e 81 b0 00 01 00 01 64 10 64" + " 00" * 12 + " 45 7e")
+
+
+@pytest_asyncio.fixture
+async def smart(env):
+    env.session.queue_id = b"\x00\x00\x00\x01"
+    env.session.ask_for_mesh_info = AsyncMock()
+    await env.session._handle_73_mesh_control(SMART_BULBS, b"\x00\x00\x00\x01", b"\x00\x00\x00", "t:")
+    env.session.ask_for_mesh_info.assert_awaited_once()  # its rows were ignored before
+    return env
+
+
+async def test_controlling_smart_bulbs_its_status_rows_count_and_its_relay_does_not(smart):
+    await smart.switch.handle_entity_update(own_row(0), from_pkt="0x83", bridge_ip="10.0.0.2")
+    await smart.receive(ON)  # what it sent about 10 s after the bulbs were turned off
+    assert smart.sent() == ["OFF"]
+    await smart.switch.handle_entity_update(own_row(1), from_pkt="0x83", bridge_ip="10.0.0.2")
+    assert smart.sent() == ["OFF", "ON"]
+
+
+async def test_controlling_smart_bulbs_its_mesh_info_does_not_set_the_state(smart):
+    await smart.receive(OWN_MESH_INFO)
+    assert smart.session.node is smart.switch and smart.sent() == []
+
+
+async def test_set_back_to_its_own_load_it_is_asked_for_its_state_again(smart):
+    smart.session.write.reset_mock()
+    await smart.receive(OWN_LOAD)
+    assert asked(smart.session) == [STATE]
+    await smart.switch.handle_entity_update(own_row(1), from_pkt="0x83", bridge_ip="10.0.0.2")
+    assert smart.sent() == []
+    await smart.receive(ANSWER_OFF)
+    assert smart.sent() == ["OFF"]
+
+
+async def test_the_same_settings_again_change_nothing(env):
+    await env.receive(ON)
+    env.session.write.reset_mock()
+    await env.receive(OWN_LOAD)
+    assert asked(env.session) == [] and env.switch.note_received is True

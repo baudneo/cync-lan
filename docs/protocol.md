@@ -139,6 +139,10 @@ sends; field meanings inferred]
   the command's own; Wi-Fi credential commands, `F6`, were refused) and returns the answer as `FA 8E`. Without it, op codes other than the known ones are dropped silently.
   Example, asking a type 52 switch (id `1E`) for its on/off: `7E 05 00 00 00 F8 8E 0C 00 05 00 00 00 00 1E 00 EA 11 02 10
   03 CD 7E` -> note `... EA 11 02 1E 83 01 00 05 ...` (`05` off, `9D` to `A8` seen for on). [confirmed]
+  With `10 01` instead of `10 03` it returns its settings: `... EA 11 02 1E 81 <flags> ...`. Bits 7 and 6 of the flags are
+  what it controls: `70` = 1, a non-dimmable load; `B0` = 2, smart bulbs. [confirmed] Set to smart bulbs, its on/off note
+  stays on, and its real state is in the normal status rows. It then passes on/off and brightness on to its group, but not
+  color or color temperature. [confirmed on one switch]
 - **checksum = sum(all bytes from `op` (the byte after `F8`) up to the byte before the checksum) mod 256.** [confirmed]
   The same rule validates incoming 0x83 inner packets (the code logs mismatches but does not reject).
 

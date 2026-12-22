@@ -66,6 +66,7 @@ class CyncDevice:
     _is_switch: Optional[bool] = None
     note_received: bool = False
     note_ts: float = 0.0
+    smart_bulbs: bool = False
     _recheck_task: Optional[asyncio.Task] = None
     _is_plug: Optional[bool] = None
     _is_fan_controller: Optional[bool] = None
@@ -473,8 +474,14 @@ class CyncDevice:
 
     @property
     def reports_by_note(self) -> bool:
-        """True for a NOTE_STATE_TYPES switch: its own notes are its state, whichever bridge relays them."""
-        return self.type in NOTE_STATE_TYPES
+        """True for a NOTE_STATE_TYPES switch: its own notes are its state, whichever bridge relays them. Not when it is
+        set to control smart bulbs: the notes then describe its relay, and the mesh lists it like any light."""
+        return self.type in NOTE_STATE_TYPES and not self.smart_bulbs
+
+    def set_smart_bulbs(self, smart_bulbs: bool):
+        self.smart_bulbs = smart_bulbs
+        self.note_received = False
+        self.cancel_recheck()
 
     def _own_session_live(self) -> bool:
         return self.tcp_session is not None and not self.tcp_session.is_closed()

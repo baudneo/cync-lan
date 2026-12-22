@@ -6,7 +6,7 @@ from pydantic.dataclasses import dataclass
 
 MULTI_ENDPOINT_TYPES = [67]
 # Wired switches that announce on/off only through a relayed 0xEA note, and only when it changes. The mesh never lists them
-# with a usable status, so their state comes from that note alone.
+# with a usable status, so their state comes from that note alone (unless they are set to control smart bulbs).
 NOTE_STATE_TYPES = (52,)
 
 
