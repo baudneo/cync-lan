@@ -218,6 +218,8 @@ class nCyncServer:
         try:
             self.shutting_down = True
             lp = f"{self.lp}stop:"
+            for node in self.node_devices.values():
+                node.cancel_recheck()
             device: CyncTCPSession
             devices = list(self.tcp_connections.values())
             if devices:

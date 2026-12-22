@@ -22,7 +22,7 @@ from cync_lan.structs import (
     EntityState,
     GlobalObject,
 )
-from cync_lan.utils import bytes2list, extract_firmware_dynamically
+from cync_lan.utils import bytes2list, extract_firmware_dynamically, unescape
 
 __all__ = ["PacketHandlersMixin"]
 logger = logging.getLogger(CYNC_LOG_NAME)
@@ -229,6 +229,10 @@ class PacketHandlersMixin:
                     )
                 elif ctrl_bytes == b"\xfa\x54":
                     await self._parse_83_motion_state(packet_data, lp)
+                elif ctrl_bytes == b"\xfa\x8e" and await self._parse_83_state_note(inner_data, lp):
+                    pass
+                elif ctrl_bytes == b"\xf9\x52" and await self._label_note_switch(packet_data):
+                    pass
                 elif ctrl_bytes == b"\xfa\xd9":
                     # seems to be some sort of bulk status msg. seen when updating devices firmware,
                     # it seemed to broadcast each devices percentage complete status
@@ -330,6 +334,74 @@ class PacketHandlersMixin:
         #
         # if calc_chksum != checksum:
         #     pass
+
+    async def _parse_83_state_note(self, inner_data: bytes, lp: str) -> bool:
+        """A NOTE_STATE_TYPES switch announcing its on/off: `ea 11 02 <id> 83 01 00 <value>`.
+
+        Returns False when the packet is anything else, so the caller still logs it as unknown."""
+        inner_data = unescape(inner_data)
+        idx = inner_data.find(b"\xea\x11\x02")
+        note = inner_data[idx + 3 : idx + 8]
+        if idx < 0 or len(note) < 5 or note[1:4] != b"\x83\x01\x00":
+            return False
+        device = g.ncync_server.node_devices.get(note[0])
+        if device is None or not device.reports_by_note:
+            return False
+        value = note[4]
+        # seen on a type 52: 0x05 off, 0x9d-0xa8 on. Anything in between is left alone rather than guessed.
+        if value != 0x05 and value < 0x80:
+            return False
+        power = 0 if value == 0x05 else 1
+        logger.debug(f"{lp} {device.name} ({device.id}) reports {'ON' if power else 'OFF'} (0x{value:02x})")
+        await device.handle_state_note(power)
+        return True
+
+    async def _label_note_switch(self, packet_data: bytes) -> bool:
+        """MeshInfo that arrives in a 0x83 (a type 52 never sent it in a 0x73). Its first row is the sender itself, which
+        is how this session is recognised as the switch's own."""
+        packet_data = unescape(packet_data)
+        device = g.ncync_server.node_devices.get(packet_data[15]) if len(packet_data) > 15 else None
+        if device is None or not device.reports_by_note:
+            return False
+        if self.node is None:
+            self.node = device
+            self.name = device.name
+            self.lp = f"{self.ip_address}[{device.id}]:"
+            logger.info(f"{self.lp} this connection is {device.name}'s own")
+        if self.node is device:
+            device.tcp_session = self
+            if not device.online:
+                # connected, so it can be controlled, even if no bridge is near enough to relay its state
+                device.online = True
+                for entity in device.entities.values():
+                    await g.mqtt_client.parse_entity_state(entity, from_pkt="'own connection'")
+        return True
+
+    async def _query_note_switches(self, unknown_only: bool = False, only: Optional["CyncDevice"] = None) -> bool:
+        """Ask each NOTE_STATE_TYPES switch for its on/off through this bridge. It answers with the same note it sends when
+        it changes, so `_parse_83_state_note` picks the answer up. Returns True if a request was sent."""
+        if self.mitm_mode or not self.ready_to_control or len(self.queue_id) != 4:
+            return False
+        sent = False
+        for device in [only] if only is not None else list(g.ncync_server.node_devices.values()):
+            if not device.reports_by_note or (unknown_only and device.note_received):
+                continue
+            inner = PacketBuilder.build_control_packet(
+                msg_id=self.get_ctrl_msg_id_bytes()[0],
+                target_id=device.id,
+                sub_id=0,
+                op_code=0xEA,
+                cmd_code=0x0C,
+                command_payload=b"\x11\x02\x10\x03",
+                wrapper_code=PacketBuilder.PASSTHROUGH,
+            )
+            logger.debug(f"{self.lp} Asking {device.name} ({device.id}) for its state")
+            try:
+                sent = bool(await self.write(PacketBuilder.build_outer_packet(0x73, self.queue_id, inner))) or sent
+            except OSError as e:  # includes TimeoutError
+                logger.error(f"{self.lp} asking {device.name} for its state failed: {e!r}")
+                break
+        return sent
 
     async def _parse_83_motion_state(self, packet_data: bytes, lp: str):
         if len(packet_data) < 16:
@@ -587,6 +659,7 @@ class PacketHandlersMixin:
                 if self.is_closed():
                     break
                 await self.ask_for_mesh_info()
+                await self._query_note_switches(unknown_only=True)
         except asyncio.CancelledError:
             logger.debug(f"{lp} CANCELLED cleanly, re-raising")
             raise
@@ -624,3 +697,4 @@ class PacketHandlersMixin:
         await asyncio.sleep(1.5)
         await self.ask_for_mesh_info()
         self.start_mesh_refresh()
+        await self._query_note_switches()

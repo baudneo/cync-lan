@@ -252,9 +252,14 @@ class MQTTClient:
         )
 
         if itr == 1:
-            logger.debug(f"{lp} Seeding all devices: offline")
-            for device_id in g.ncync_server.node_devices:
-                await self.pub_online(device_id, False)
+            logger.debug(f"{lp} Seeding the availability of all devices")
+            # a bridge can finish connecting while discovery is still being published: don't undo that
+            for device_id, node in g.ncync_server.node_devices.items():
+                await self.pub_online(device_id, node.online)
+                if node.online:
+                    # its state was published before HA knew the entity, and some switches only report changes
+                    for entity in node.entities.values():
+                        await self.parse_entity_state(entity, from_pkt="'first connect'")
         else:
             tasks = []
             # set the device online/offline and set its status
@@ -1072,7 +1077,9 @@ class MQTTClient:
             mqtt_dev_state = power_status.encode()
 
         elif node.is_plug or node.is_switch:
-            mqtt_dev_state = power_status.encode()
+            # Home Assistant reads the payload "None" as "unknown"
+            waiting = getattr(node, "reports_by_note", False) and not node.note_received
+            mqtt_dev_state = b"None" if waiting else power_status.encode()
 
         else:
             if entity.brightness is not None:

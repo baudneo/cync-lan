@@ -15,6 +15,7 @@ from cync_lan.const import (
 )
 from cync_lan.effects import RUN_MODE_EXIT, effect_command, run_mode_payload
 from cync_lan.metadata.model_info import (
+    NOTE_STATE_TYPES,
     DeviceClassification,
     DeviceTypeInfo,
     device_type_map,
@@ -37,6 +38,13 @@ logger = logging.getLogger(CYNC_LOG_NAME)
 g = GlobalObject()
 
 
+STATE_NOTE_PKT = "0x83_fa8e"
+
+
+async def _no_update():
+    """ACK callback for a device whose state must come from the device itself."""
+
+
 async def _run_callbacks(*callbacks):
     """Run several state-update callbacks for one acknowledged packet (e.g. colour + brightness)."""
     for cb in callbacks:
@@ -56,6 +64,9 @@ class CyncDevice:
     _supports_temperature: Optional[bool] = None
     _is_light: Optional[bool] = None
     _is_switch: Optional[bool] = None
+    note_received: bool = False
+    note_ts: float = 0.0
+    _recheck_task: Optional[asyncio.Task] = None
     _is_plug: Optional[bool] = None
     _is_fan_controller: Optional[bool] = None
     _is_hvac: Optional[bool] = None
@@ -460,6 +471,58 @@ class CyncDevice:
         )
         return True
 
+    @property
+    def reports_by_note(self) -> bool:
+        """True for a NOTE_STATE_TYPES switch: its own notes are its state, whichever bridge relays them."""
+        return self.type in NOTE_STATE_TYPES
+
+    def _own_session_live(self) -> bool:
+        return self.tcp_session is not None and not self.tcp_session.is_closed()
+
+    def own_session_lost(self):
+        """Called when the switch's own Wi-Fi session closes. The mesh never lists it, so no other bridge would ever
+        report it stale: ask for it once it has had time to reconnect."""
+        self.cancel_recheck()
+        if g.ncync_server.shutting_down:
+            return
+        self._recheck_task = asyncio.create_task(self._recheck_reachable(), name=f"note_recheck-{self.id}")
+
+    def cancel_recheck(self):
+        if self._recheck_task is not None:
+            self._recheck_task.cancel()
+            self._recheck_task = None
+
+    async def _recheck_reachable(self, grace: float = 20.0, answer: float = 5.0):
+        while True:
+            await asyncio.sleep(grace)
+            if self._own_session_live():
+                return
+            started = time.monotonic()
+            bridges = await g.ncync_server.get_dev_tcp_pool()
+            asked = [await bridge._query_note_switches(only=self) for bridge in bridges]
+            if any(asked) or not bridges:
+                break
+            # the bridges that are connected can't be asked yet, so silence would prove nothing: try again
+        await asyncio.sleep(answer)
+        if self.note_ts < started and not self._own_session_live():
+            logger.warning(f"{self.lp} lost its Wi-Fi connection and doesn't answer through the mesh, marked OFFLINE")
+            self.note_received = False  # the old state no longer counts, and the mesh refresh keeps asking
+            self.online = False
+
+    async def handle_state_note(self, power: int) -> bool:
+        """Apply the on/off a NOTE_STATE_TYPES switch announced itself."""
+        self.note_received = True
+        self.note_ts = time.monotonic()
+        if self.entities is None:
+            self.entities = {}
+        # a config entry without endpoints has no entities until the first state arrives
+        entity = self.entities.get(0) or next(iter(self.entities.values()), None)
+        if entity is None:
+            entity = EntityState(dev_id=self.id, name=self.name)
+        entity.power = power
+        entity.recently_seen = 1
+        return await self.handle_entity_update(entity, from_pkt=STATE_NOTE_PKT)
+
     async def handle_entity_update(
         self,
         e_state: EntityState,
@@ -467,6 +530,13 @@ class CyncDevice:
         bridge_ip: Optional[str] = None,
     ) -> bool:
         """Extracted status packet parsing, handles MQTT publishing and device state changes."""
+        if self.reports_by_note and from_pkt != STATE_NOTE_PKT:
+            # Other bridges' rows for these switches can't be trusted: missing or blank while it is only on the mesh, and
+            # stale after it loses power. They would read as "off" or vote the switch offline.
+            # Its own Wi-Fi connection reports the real state, ~2 s before the relayed note.
+            if not (self._own_session_live() and bridge_ip == self.tcp_session.ip_address and e_state.recently_seen):
+                return False
+            self.note_received = True
         ts = time.time()
         is_recent = bool(e_state.recently_seen)
         sub_fmt_str = (
@@ -653,7 +723,9 @@ class CyncDevice:
             msg_id=0x00,
             message=None,
             sent_at=0.0,
-            callback=partial(
+            # The ACK comes from the bridge, not the target. A switch that only speaks on change would keep a wrong state
+            # forever if the relay failed, so it waits for the switch's own note.
+            callback=_no_update if self.reports_by_note else partial(
                 g.mqtt_client.update_entity_power, self, state, _sub_id
             ),
         )

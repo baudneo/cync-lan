@@ -559,6 +559,8 @@ class CyncTCPSession(ProxyMixin, PacketHandlersMixin):
             await g.mqtt_client.remove_mitm_button(self.node)
         self.closing = False
         self._closed = True
+        if current is self and getattr(self.node, "reports_by_note", False):
+            self.node.own_session_lost()
         if self.ip_address in g.ncync_server.tcp_connections:
             # ref
             g_dev = g.ncync_server.tcp_connections[self.ip_address]
