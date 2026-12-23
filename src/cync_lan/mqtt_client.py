@@ -30,6 +30,7 @@ from cync_lan.const import (
     CYNC_TOPIC,
     CYNC_VERSION,
     DEVICE_LWT_MSG,
+    CYNC_WATCHDOG_RESTART_SECS,
     MQTT_DEAD,
     MQTT_DEBUG,
     ORIGIN_STRUCT,
@@ -295,6 +296,7 @@ class MQTTClient:
             self.start_receiver_task(), name="mqtt_receiver"
         )
         stats_task = asyncio.create_task(self._publish_stats_loop(), name="mqtt_stats")
+        watchdog_task = asyncio.create_task(self._availability_watchdog_loop(), name="mqtt_watchdog")
         try:
             await self._receiver_task
         except asyncio.CancelledError:
@@ -306,7 +308,8 @@ class MQTTClient:
         finally:
             self._receiver_task = None
             stats_task.cancel()
-            await asyncio.gather(stats_task, return_exceptions=True)
+            watchdog_task.cancel()
+            await asyncio.gather(stats_task, watchdog_task, return_exceptions=True)
 
     async def _publish_stats_loop(self, interval: float = 60.0) -> None:
         """Publish the counters as JSON on `<topic>/status/bridge/stats` (not retained), once at start then every `interval`."""
@@ -316,6 +319,46 @@ class MQTTClient:
                 json.dumps(stats.snapshot()).encode(),
             )
             await asyncio.sleep(interval)
+
+    async def _availability_watchdog_loop(self, interval: float = 60.0) -> None:
+        """
+        Self-heal availability drift. Home Assistant shows every light "unavailable" if the retained
+        bridge availability topic says 'offline' (broker LWT fired, a retained message was wiped, the
+        broker restarted without persistence...) even though this process is healthy. Every `interval`
+        re-assert bridge 'online' and each device's real availability so HA can never stay stuck.
+
+        Optionally (CYNC_WATCHDOG_RESTART_SECS > 0) exit non-zero if every device has been offline with
+        no TCP bridge connected for that long, so docker/systemd restarts us.
+        """
+        lp = f"{self.lp}watchdog:"
+        dead_since: Optional[float] = None
+        while True:
+            await asyncio.sleep(interval)
+            try:
+                if not self._connected:
+                    continue
+                await self.publish(f"{self.topic}/availability/bridge", b"online", retain=True)
+                nodes = list(g.ncync_server.node_devices.values())
+                for node in nodes:
+                    await self.pub_online(node.id, node.online)
+                stats.inc("availability_watchdog_runs")
+                if CYNC_WATCHDOG_RESTART_SECS > 0 and nodes:
+                    pool = await g.ncync_server.get_dev_tcp_pool()
+                    if not pool and not any(n.online for n in nodes):
+                        dead_since = dead_since or time.monotonic()
+                        if time.monotonic() - dead_since > CYNC_WATCHDOG_RESTART_SECS:
+                            logger.critical(
+                                f"{lp} no TCP bridges and all devices offline for "
+                                f"{CYNC_WATCHDOG_RESTART_SECS}s, exiting so the supervisor restarts us"
+                            )
+                            send_sigterm()
+                            return
+                    else:
+                        dead_since = None
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.warning(f"{lp} failed: {exc!r}")
 
     async def connect(self) -> bool:
         lp = f"{self.lp}connect:"
@@ -815,7 +858,7 @@ class MQTTClient:
             for _d in data:
                 try:
                     _ = (
-                        await self.client.publish(_d[0], _d[1], qos=0)
+                        await self.client.publish(_d[0], _d[1], qos=0, retain=True)
                         if not MQTT_DEAD
                         else None
                     )

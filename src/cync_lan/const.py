@@ -43,6 +43,7 @@ __all__ = [
     "SRC_REPO_URL",
     "DEVICE_LWT_MSG",
     "CYNC_MQTT_CONN_DELAY",
+    "CYNC_WATCHDOG_RESTART_SECS",
     "CYNC_CMD_BROADCASTS",
     "CYNC_MAX_TCP_CONN",
     "CYNC_MESH_REFRESH_SECS",
@@ -161,6 +162,8 @@ CYNC_HASS_STATUS_TOPIC = os.environ.get("CYNC_HASS_STATUS_TOPIC", "status")
 CYNC_HASS_BIRTH_MSG = os.environ.get("CYNC_HASS_BIRTH_MSG", "online")
 CYNC_HASS_WILL_MSG = os.environ.get("CYNC_HASS_WILL_MSG", "offline")
 CYNC_MQTT_CONN_DELAY: int = int(os.environ.get("CYNC_MQTT_CONN_DELAY", 10))
+# exit (so docker/systemd restarts us) if no bulbs are connected and all devices are offline this long; 0 = off
+CYNC_WATCHDOG_RESTART_SECS: int = int(os.environ.get("CYNC_WATCHDOG_RESTART_SECS", 0))
 CYNC_SECRET_KEY: str = os.environ.get("CYNC_SECRET_KEY", None)
 CYNC_RAW = os.environ.get("CYNC_RAW_DEBUG", "0").casefold() in YES_ANSWER
 CYNC_DEBUG = os.environ.get("CYNC_DEBUG", "0").casefold() in YES_ANSWER
