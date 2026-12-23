@@ -1,5 +1,6 @@
 import struct
 from datetime import datetime
+from typing import Optional
 
 from cync_lan.const import LOCAL_TZ
 
@@ -8,6 +9,7 @@ __all__ = [
 ]
 class PacketBuilder:
     DATA_BOUNDARY = 0x7E
+    PASSTHROUGH = 0x8E  # wrapper for any mesh command; the answer comes back as FA 8E
 
     # Phone app packet families
     APP_AUTH_HEADER = (0x13, 0x00, 0x00, 0x00)
@@ -227,13 +229,19 @@ class PacketBuilder:
             sub_id: int,
             op_code: int,
             cmd_code: int,
-            command_payload: bytes
+            command_payload: bytes,
+            wrapper_code: Optional[int] = None,
     ) -> bytes:
-        """Builds the inner 0x7E bound packet structure."""
+        """Builds the inner 0x7E bound packet structure.
+
+        A bridge only relays the few op codes it knows (power, brightness, combo). Any other mesh command has to be sent
+        with `wrapper_code=PASSTHROUGH`, or it is dropped without an error."""
         PacketBuilder._require_u8("msg_id", msg_id)
         PacketBuilder._require_u8("target_id", target_id)
         PacketBuilder._require_u8("sub_id", sub_id)
         PacketBuilder._require_u8("op_code", op_code)
+        if wrapper_code is not None:
+            PacketBuilder._require_u8("wrapper_code", wrapper_code)
         if not isinstance(command_payload, bytes):
             raise TypeError(
                 f"command_payload must be bytes, got {type(command_payload)!r}"
@@ -241,7 +249,9 @@ class PacketBuilder:
 
         # Header: msg_id (1 byte), 3 null padding bytes, 0xF8, op_code, 0x0D, 0x00
         # Format >BxxxBBBB = 1 + 3 + 1 + 1 + 1 + 1 = 8 bytes total
-        header = struct.pack(">B xxx B B B B", msg_id, 0xF8, op_code, cmd_code, 0x00)
+        header = struct.pack(
+            ">B xxx B B B B", msg_id, 0xF8, op_code if wrapper_code is None else wrapper_code, cmd_code, 0x00
+        )
         # Routing: msg_id (1 byte), 4 null padding bytes, target_id, sub_id
         # Format >BxxxxBB = 1 + 4 + 1 + 1 = 7 bytes total
         routing = struct.pack(">B xxxx B B", msg_id, target_id, sub_id)

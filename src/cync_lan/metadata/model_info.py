@@ -5,6 +5,9 @@ from pydantic import Field
 from pydantic.dataclasses import dataclass
 
 MULTI_ENDPOINT_TYPES = [67]
+# Wired switches that announce on/off only through a relayed 0xEA note, and only when it changes. The mesh never lists them
+# with a usable status, so their state comes from that note alone (unless they are set to control smart bulbs).
+NOTE_STATE_TYPES = (52,)
 
 
 class DeviceClassification(StrEnum):
@@ -356,7 +359,7 @@ device_type_map = {
     ),
     52: DeviceTypeInfo(
         type=DeviceClassification.LIGHT,
-        model_name="Switch",
+        model_name="Toggle Switch",
         protocol=DeviceProtocol(TCP=True),
         capabilities=SwitchCapabilities(dimmable=True, color=True, tunable_white=True),
     ),

@@ -425,3 +425,8 @@ def format_socat_style(
 
     lines.append("--")
     return "\n".join(lines)
+
+
+def unescape(data: bytes) -> bytes:
+    """Undo the escaping inside a 0x7E-bounded packet: `7D 5E` is 0x7E and `7D 5D` is 0x7D."""
+    return data.replace(b"\x7d\x5e", b"\x7e").replace(b"\x7d\x5d", b"\x7d")

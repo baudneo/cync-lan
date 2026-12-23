@@ -103,6 +103,9 @@ Payload (after 12-byte prefix) is one of:
    - `FA 54`: motion sensor; device id at payload[9], flag at payload[15]. [inferred]
    - `FA D9`: bulk status, seen during firmware updates (per-device update percentage). 4 bytes per device:
      node id, sub id, status type, value. [inferred]
+   - `FA 8E`: a mesh note or answer relayed as is, see passthrough in section 5. A type 52 switch announces its on/off
+     this way. [confirmed]
+   - `F9 52`: mesh info, as in 0x73. A type 52 switch sends it here; the first record is the switch itself. [confirmed]
 - Ack: `88 00 00 00 03 <msg id>`.
 - The `FA D9` branch used to return before sending the ack; it now logs and falls through to the ack. Whether the device needs that ack is **unknown** (no capture proves it either way).
 
@@ -132,6 +135,14 @@ sends; field meanings inferred]
   so replies can be matched to commands.
 - `F8` marks a request; replies use `F9`. `FA` appears on unsolicited device status.
 - `target` = mesh node id of the device to control; `sub` = endpoint on multi-outlet devices (0 = whole device).
+- **Passthrough**: with `8E` in place of the first `op`, a bridge relays other mesh commands too (the second `op` stays
+  the command's own; Wi-Fi credential commands, `F6`, were refused) and returns the answer as `FA 8E`. Without it, op codes other than the known ones are dropped silently.
+  Example, asking a type 52 switch (id `1E`) for its on/off: `7E 05 00 00 00 F8 8E 0C 00 05 00 00 00 00 1E 00 EA 11 02 10
+  03 CD 7E` -> note `... EA 11 02 1E 83 01 00 05 ...` (`05` off, `9D` to `A8` seen for on). [confirmed]
+  With `10 01` instead of `10 03` it returns its settings: `... EA 11 02 1E 81 <flags> ...`. Bits 7 and 6 of the flags are
+  what it controls: `70` = 1, a non-dimmable load; `B0` = 2, smart bulbs. [confirmed] Set to smart bulbs, its on/off note
+  stays on, and its real state is in the normal status rows. It then passes on/off and brightness on to its group, but not
+  color or color temperature. [confirmed on one switch]
 - **checksum = sum(all bytes from `op` (the byte after `F8`) up to the byte before the checksum) mod 256.** [confirmed]
   The same rule validates incoming 0x83 inner packets (the code logs mismatches but does not reject).
 
