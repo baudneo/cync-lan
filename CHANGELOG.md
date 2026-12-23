@@ -1,4 +1,6 @@
-### Unreleased
+### 0.0.8b7 (pre-release)
+- Fix every Cync light showing `unavailable` in Home Assistant after an HA restart or MQTT integration reload while CyncLAN was healthy and only a restart brought them back. Device availability was published non-retained, ~2 s after the discovery configs, so if HA had not subscribed yet the message was lost for good (states were retained, availability was not). Device availability is now **retained**, and a new watchdog re-publishes the bridge `online` state and every device's real availability every 60 s, so any missed or lost publish heals itself within a minute
+- New optional `CYNC_WATCHDOG_RESTART_SECS` (default `0` = off): exit non-zero, so docker/systemd restarts CyncLAN, if no bulbs are connected and every device has been offline for that long
 - Read the real state of the wired toggle switch (type 52). It stays a `light`, so its Cync group can still be controlled through it. Its on/off is read from the `0x83` note it sends when it changes, and each bridge asks for it when it connects, so the state is right after a restart. If the switch has its own Wi-Fi connection, that connection's status rows count too. A switch that is set to control smart bulbs keeps using the normal status rows, because its notes then describe its relay, which stays on
 
 ### 0.0.8b6 (pre-release)
